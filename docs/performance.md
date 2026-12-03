@@ -37,7 +37,7 @@ O [workflow](../.github/workflows/performance.yml) executa Rust e Go em sequênc
 | --- | --- |
 | `summary.md` | Taxa alvo, jornadas concluídas/s e requisições HTTP/s; oferecidas, iniciadas, concluídas, incompletas e descartadas; latências p50/p95/p99/máximo por operação; códigos HTTP, erros de jornada, fila, armazenamento e recursos |
 | `summary.json` | Métricas estruturadas (`schema_version: 3`), backend, SHA, ambiente, tamanho do binário e checagem do SQLite |
-| `<fase>/k6.json` | Resumo de métricas do k6 |
+| `<fase>/k6.json` | Métricas e metadados do k6, sem os dados de preparação das sessões |
 | `<fase>/resources.csv` | Amostras por segundo: processos HTTP/worker/scheduler/k6, RSS, CPU acumulada, jobs prontos/futuros/reservados, idade do job pronto mais antigo, workflows em espera e intenções pendentes |
 
 Compare a mesma versão do perfil, toolchain e runner. Para mudanças importantes, execute a base e a candidata pelo menos três vezes em condições equivalentes; compare a mediana do p95/p99 entre rodadas, o número de chegadas atendidas, os limites de recursos e o comportamento da fila. A leitura mede uma solicitação aquecida, sem um histórico grande. A amostra de recursos acompanha o processo principal do scheduler, sem somar subprocessos de curta duração. O teste compartilha máquina com o k6 e usa loopback, sem TLS e sem renderização do navegador. Preserve esses limites ao interpretar os resultados.

@@ -250,6 +250,7 @@ export default function ({ sessions, fixture }) {
   }
 }
 
-export function handleSummary(result) {
-  return { [__ENV.GATE_K6_RESULT]: JSON.stringify(result, null, 2) };
+export function handleSummary({ metrics, options, state }) {
+  // k6 also passes setup data here, including the benchmark's session cookies.
+  return { [__ENV.GATE_K6_RESULT]: JSON.stringify({ metrics, options, state }, null, 2) };
 }
