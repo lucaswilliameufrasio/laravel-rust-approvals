@@ -10,6 +10,7 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin ?? '')) {
 
 const scenario = __ENV.GATE_SCENARIO;
 const vus = Number(__ENV.GATE_VUS);
+const pollSeconds = Number(__ENV.GATE_POLL_MS ?? '250') / 1000;
 const latencyLimit = scenario === 'read' ? 300 : 8000;
 const success = new Rate('gate_success');
 const journey = new Trend('gate_journey_ms', true);
@@ -145,7 +146,9 @@ function submit(jar, version, measured = false) {
 export function setup() {
   const sessions = [];
   let fixture;
-  for (let index = 0; index < vus; index++) {
+  // The demo throttles login attempts; read-only VUs can reuse these sessions.
+  const sessionCount = scenario === 'read' ? Math.min(vus, 10) : vus;
+  for (let index = 0; index < sessionCount; index++) {
     const writer = signIn('alice@gate.test');
     const reviewer = scenario === 'workflow' ? signIn('bruno@gate.test') : null;
     if (index === 0) {
@@ -185,7 +188,7 @@ function runApproval(writer, reviewer) {
   let waitingPolls = 0;
   do {
     if (waitingPolls > 0) {
-      sleep(0.25);
+      sleep(pollSeconds);
     }
     approval = props(request('GET', path, reviewer, undefined, 'review'));
     waitingPolls += 1;
@@ -223,7 +226,7 @@ function runApproval(writer, reviewer) {
     if (result.workflow_status === 'failed') {
       throw failure('workflow_failed', 'Workflow failed after the decision');
     }
-    sleep(0.25);
+    sleep(pollSeconds);
   }
   throw failure('deploy_timeout', 'Timed out waiting for the simulated deployment');
 }
@@ -232,7 +235,7 @@ export default function ({ sessions, fixture }) {
   started.add(1);
   const start = Date.now();
   try {
-    const session = sessions[exec.vu.idInInstance - 1];
+    const session = sessions[(exec.vu.idInInstance - 1) % sessions.length];
     const writer = restore(session.writer);
     if (scenario === 'read') {
       readApproval(writer, fixture);

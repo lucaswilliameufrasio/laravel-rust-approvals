@@ -42,6 +42,11 @@ LATENCIES = {
     "decision_to_deploy": "Decision POST start → observed deploy",
     "ack_to_deploy": "Decision ACK → observed deploy",
 }
+SERVER_LATENCIES = {
+    "persisted_submission_to_waiting": "Submission written → workflow waiting",
+    "persisted_decision_to_deploy": "Decision written → deploy written",
+    "persisted_decision_to_completion": "Decision written → workflow completed",
+}
 
 
 def run(*command):
@@ -135,6 +140,78 @@ def outcomes(db):
             "failed_jobs": failed, "workflow_states": states}
 
 
+def install_timing_triggers(database):
+    # Instrument only this disposable benchmark database. Each timestamp is written
+    # in the same transaction as the milestone, without a separate commit.
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""
+            CREATE TABLE benchmark_approval_times (
+                approval_id INTEGER PRIMARY KEY,
+                submitted_ms REAL NOT NULL,
+                decided_ms REAL,
+                deployed_ms REAL
+            );
+            CREATE TABLE benchmark_workflow_times (
+                run_id TEXT PRIMARY KEY NOT NULL,
+                waiting_ms REAL,
+                completed_ms REAL
+            );
+            CREATE TRIGGER benchmark_submission AFTER INSERT ON approval_requests
+            WHEN NEW.version = 'bench-run' BEGIN
+                INSERT INTO benchmark_approval_times (approval_id, submitted_ms)
+                VALUES (NEW.id, unixepoch('subsec') * 1000);
+            END;
+            CREATE TRIGGER benchmark_decision AFTER UPDATE OF status ON approval_requests
+            WHEN OLD.status = 'pending' AND NEW.status = 'approved' BEGIN
+                UPDATE benchmark_approval_times SET decided_ms = unixepoch('subsec') * 1000
+                WHERE approval_id = NEW.id;
+            END;
+            CREATE TRIGGER benchmark_deploy AFTER INSERT ON simulated_deploys BEGIN
+                UPDATE benchmark_approval_times SET deployed_ms = unixepoch('subsec') * 1000
+                WHERE approval_id = NEW.approval_id;
+            END;
+            CREATE TRIGGER benchmark_workflow AFTER UPDATE OF status ON workflow_runs
+            WHEN NEW.workflow = 'gate.deployment.v1' AND NEW.status IN ('waiting', 'completed')
+                 AND OLD.status <> NEW.status BEGIN
+                INSERT INTO benchmark_workflow_times (run_id, waiting_ms, completed_ms) VALUES (
+                    NEW.id,
+                    CASE WHEN NEW.status = 'waiting' THEN unixepoch('subsec') * 1000 END,
+                    CASE WHEN NEW.status = 'completed' THEN unixepoch('subsec') * 1000 END
+                )
+                ON CONFLICT (run_id) DO UPDATE SET
+                    waiting_ms = coalesce(waiting_ms, excluded.waiting_ms),
+                    completed_ms = coalesce(completed_ms, excluded.completed_ms);
+            END;
+        """)
+
+
+def server_latencies(db):
+    samples = {name: [] for name in SERVER_LATENCIES}
+    for values in db.execute("""
+        SELECT w.waiting_ms - t.submitted_ms, t.deployed_ms - t.decided_ms, w.completed_ms - t.decided_ms
+        FROM benchmark_approval_times t JOIN approval_requests a ON a.id = t.approval_id
+        JOIN benchmark_workflow_times w ON w.run_id = a.workflow_id
+    """):
+        for name, value in zip(samples, values):
+            if value is not None and value >= 0:
+                samples[name].append(value)
+
+    metrics = {}
+    for name, values in samples.items():
+        if not values:
+            metrics[name] = {"count": 0}
+            continue
+        values.sort()
+        summary = {"count": len(values), "max": round(values[-1], 2)}
+        for key, percentile in (("med", 0.50), ("p(95)", 0.95), ("p(99)", 0.99)):
+            position = percentile * (len(values) - 1)
+            lower = int(position)
+            upper = min(lower + 1, len(values) - 1)
+            summary[key] = round(values[lower] + (values[upper] - values[lower]) * (position - lower), 2)
+        metrics[name] = summary
+    return metrics
+
+
 def measure(load, processes, db, folder, seconds):
     deadline = time.monotonic() + seconds + 115
     rows = []
@@ -172,19 +249,24 @@ def drained_sample(db):
     return queue_sample(db)
 
 
-def phase(backend, program, scenario, rate, seconds, folder):
+def phase(backend, program, scenario, rate, seconds, folder, *, server_timing=False, poll_ms=250,
+          vus=5, app_cpus=None, k6_cpus=None):
     folder.mkdir()
     env = {
         "PATH": os.environ["PATH"], "BCRYPT_ROUNDS": "4",
         "GATE_SCENARIO": scenario, "GATE_RATE": str(rate),
-        "GATE_SECONDS": str(seconds), "GATE_VUS": "5", "GATE_K6_RESULT": str(folder / "k6.json"),
+        "GATE_SECONDS": str(seconds), "GATE_VUS": str(vus), "GATE_K6_RESULT": str(folder / "k6.json"),
+        "GATE_POLL_MS": str(poll_ms),
     }
     totals = {}
     peaks = {}
     after = {}
     database_info = {}
+    timings = {}
     load_status = None
     error = None
+    app_prefix = ["taskset", "-c", app_cpus] if app_cpus else []
+    k6_prefix = ["taskset", "-c", k6_cpus] if k6_cpus else []
     with tempfile.TemporaryDirectory(prefix="gate-bench-", dir=TARGET) as directory:
         scratch = Path(directory)
         (scratch / "database").mkdir()
@@ -193,13 +275,17 @@ def phase(backend, program, scenario, rate, seconds, folder):
         for asset in ("resources", "public"):
             (scratch / asset).symlink_to(ROOT / asset, target_is_directory=True)
         processes = {}
+        instrumented = server_timing and scenario == "workflow"
+        database = scratch / "database" / ("gate-go.sqlite" if backend == "go" else "gate.sqlite")
         try:
             with (folder / "setup.log").open("w") as log:
                 for args in [["key:generate"], ["migrate"], ["db:seed", "demo"]]:
                     subprocess.run([program, *args], cwd=scratch, env=env, stdout=log, stderr=log,
                                    check=True, timeout=30)
+            if instrumented:
+                install_timing_triggers(database)
             server_log = folder / "server.log"
-            processes["server"] = start([program, "serve", "--host", "127.0.0.1", "--port", "0"],
+            processes["server"] = start([*app_prefix, program, "serve", "--host", "127.0.0.1", "--port", "0"],
                                         server_log, scratch, env)
             origin = wait_http(server_log, processes["server"])
             env.update(APP_URL=origin, GATE_ORIGIN=origin)
@@ -207,14 +293,16 @@ def phase(backend, program, scenario, rate, seconds, folder):
                 "worker": ["queue:work", "database", "--concurrency=1", "--sleep=1"],
                 "scheduler": ["schedule:work", "--quiet"],
             }.items():
-                processes[role] = start([program, *args], folder / f"{role}.log", scratch, env)
-            processes["k6"] = start(["k6", "run", "--quiet", str(SCENARIO)], folder / "k6.log", scratch, env)
-            database = scratch / "database" / ("gate-go.sqlite" if backend == "go" else "gate.sqlite")
+                processes[role] = start([*app_prefix, program, *args], folder / f"{role}.log", scratch, env)
+            processes["k6"] = start([*k6_prefix, "k6", "run", "--quiet", str(SCENARIO)],
+                                    folder / "k6.log", scratch, env)
             with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True, timeout=5)) as db:
                 peaks = measure(processes["k6"], processes, db, folder, seconds)
                 load_status = processes["k6"].returncode
                 after = drained_sample(db)
                 totals = outcomes(db)
+                if instrumented:
+                    timings = server_latencies(db)
                 wal = database.with_name(database.name + "-wal")
                 database_info = {
                     "journal": db.execute("PRAGMA journal_mode").fetchone()[0],
@@ -244,13 +332,17 @@ def phase(backend, program, scenario, rate, seconds, folder):
     ) and totals["workflow_states"].get("completed", 0) == expected_writes
     if not consistent:
         error = error or "SQLite outcomes did not match completed iterations"
+    if instrumented and (not timings or any(stat["count"] != completed for stat in timings.values())):
+        error = error or "SQLite timing sample counts did not match completed iterations"
     return {
         "scenario": scenario, "arrivals_per_second": rate / 5, "duration_seconds": seconds,
         "planned": planned, "offered": started + dropped, "started": started,
         "completed": completed, "dropped": dropped, "incomplete": started - completed,
         "completed_per_load_second": round(completed / seconds, 3),
         "http_requests_per_load_second": round(measured_http / seconds, 3),
+        "k6_peak_sampled_vus": metrics.get("vus", {}).get("values", {}).get("max"),
         "metrics": stats, "sqlite": totals, "database": database_info, "queue_after_drain": after,
+        "server_latencies_ms": timings,
         "peaks": peaks, "k6_exit": load_status, "error": error,
         # k6 can dispatch once more at the exact end of the configured window.
         "passed": error is None and load_status == 0 and started == completed and started >= planned and dropped == 0,
@@ -265,6 +357,8 @@ def write_report(folder, report):
         f"· {report['platform']} · {report['cpu_count']} available logical CPUs · release",
         "", f"Toolchain: `{report['backend_toolchain']}` · Node `{report['node']}` · k6 `{report['k6']}`.",
         f"Binary: {report.get('binary_mib', '—')} MiB (optimized build).",
+        f"k6 preallocated VUs: {report['configured_vus']}."
+        + (f" Client polling interval: {report['poll_ms']} ms." if report["profile"] != "custom-read" else ""),
         "", "| Scenario | Target/s | Offered | Started | OK | Incomplete | Dropped | OK/load s | p50 / p95 / p99 (ms) | Result |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |",
     ]
@@ -283,6 +377,11 @@ def write_report(folder, report):
             values = metrics.get(f"gate_{key}_ms", {})
             if values.get("count"):
                 lines.append(f"| {label} | {values['count']} | {percentiles(values)} | {values['max']:.1f} |")
+        if item["server_latencies_ms"]:
+            for key, label in SERVER_LATENCIES.items():
+                values = item["server_latencies_ms"][key]
+                maximum = f"{values['max']:.1f}" if values["count"] else "—"
+                lines.append(f"| SQLite: {label} | {values['count']} | {percentiles(values)} | {maximum} |")
 
         codes = metric_counts(metrics, "gate_http_requests", "status")
         errors = metric_counts(metrics, "gate_journey_errors", "reason")
@@ -290,6 +389,9 @@ def write_report(folder, report):
         lines.extend(["", f"- HTTP requests (measured): **{metrics.get('gate_http_requests', {}).get('count', 0)}** "
                       f"({item['http_requests_per_load_second']:g}/load s); status counts: {codes or 'none'}. "
                       f"Journey errors: {errors or 'none'}."])
+        sampled_vus = item["k6_peak_sampled_vus"]
+        if sampled_vus is not None:
+            lines.append(f"- Peak sampled active VUs: **{sampled_vus}**.")
         if polls:
             lines.append(f"- Workflow polls per completion (median / p95 / max): "
                          f"{polls['med']:g} / {polls['p(95)']:.1f} / {polls['max']:g}.")
@@ -333,21 +435,47 @@ def metric_counts(metrics, name, tag):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=PROFILES, default="smoke")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--profile", choices=PROFILES)
+    mode.add_argument("--read-http-rps", type=int, metavar="RATE",
+                      help="offer this many read requests/s (two requests per iteration; even rate)")
     parser.add_argument("--backend", choices=("rust", "go"), default="rust")
+    parser.add_argument("--server-timing", action="store_true", help="record workflow milestones inside SQLite")
+    parser.add_argument("--poll-ms", type=int, default=250, metavar="MS", help="client polling interval (20–1000 ms)")
+    parser.add_argument("--duration", type=int, metavar="SECONDS", help="read-only load duration (5–180 seconds)")
+    parser.add_argument("--vus", type=int, metavar="COUNT", help="preallocated read-only virtual users (1–2048)")
+    parser.add_argument("--app-cpus", metavar="LIST", help="optional taskset CPU list for the app processes")
+    parser.add_argument("--k6-cpus", metavar="LIST", help="optional taskset CPU list for the load generator")
     options = parser.parse_args()
+    if not 20 <= options.poll_ms <= 1000:
+        parser.error("--poll-ms must be between 20 and 1000")
+    profile = options.profile or "smoke"
+    workload = PROFILES[profile]
+    vus = 5
+    if options.read_http_rps is not None:
+        if not 2 <= options.read_http_rps <= 100_000 or options.read_http_rps % 2:
+            parser.error("--read-http-rps must be even and between 2 and 100000")
+        duration = 45 if options.duration is None else options.duration
+        vus = 512 if options.vus is None else options.vus
+        if not 5 <= duration <= 180 or not 1 <= vus <= 2048:
+            parser.error("read-only duration must be 5–180 seconds and VUs must be 1–2048")
+        profile = "custom-read"
+        workload = {"read": (duration, [options.read_http_rps * 5 // 2])}
+    elif options.duration is not None or options.vus is not None:
+        parser.error("--duration and --vus require --read-http-rps")
     backend = options.backend
     started_at = datetime.now(timezone.utc)
     folder = TARGET / "performance" / started_at.strftime("%Y%m%dT%H%M%S.%fZ")
     folder.mkdir(parents=True)
     report = {
-        "schema_version": 3, "backend": backend, "profile": options.profile, "started_at": started_at.isoformat(),
+        "schema_version": 3, "backend": backend, "profile": profile, "started_at": started_at.isoformat(),
         "commit": run("git", "rev-parse", "HEAD"), "dirty": bool(run("git", "status", "--porcelain")),
         "platform": f"{platform.system()} {platform.machine()}", "cpu_count": len(os.sched_getaffinity(0)),
         "backend_toolchain": run("go", "version") if backend == "go" else run("rustc", "--version"),
         "node": run("node", "--version"),
         "python": platform.python_version(), "k6": run("k6", "version"), "build": "release",
-        "phases": [], "passed": True,
+        "phases": [], "passed": True, "poll_ms": options.poll_ms, "server_timing": options.server_timing,
+        "configured_vus": vus,
     }
     try:
         for command in (["npm", "ci"], ["npm", "run", "build"]):
@@ -362,10 +490,12 @@ def main():
             subprocess.run(["cargo", "build", "--release", "--locked", "--target-dir", "target"],
                            cwd=ROOT, check=True, timeout=600)
         report["binary_mib"] = round(program.stat().st_size / 1048576, 2)
-        for scenario, (seconds, rates) in PROFILES[options.profile].items():
+        for scenario, (seconds, rates) in workload.items():
             for rate in rates:
                 print(f"{backend}/{scenario}: {rate / 5:g} arrivals/s for {seconds}s", flush=True)
-                result = phase(backend, program, scenario, rate, seconds, folder / f"{scenario}-{rate}")
+                result = phase(backend, program, scenario, rate, seconds, folder / f"{scenario}-{rate}",
+                               server_timing=options.server_timing, poll_ms=options.poll_ms,
+                               vus=vus, app_cpus=options.app_cpus, k6_cpus=options.k6_cpus)
                 report["phases"].append(result)
                 if not result["passed"]:
                     report["passed"] = False
