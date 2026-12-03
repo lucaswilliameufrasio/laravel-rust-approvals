@@ -23,7 +23,7 @@ impl inertia::Middleware for InertiaRequests {
     }
 
     fn configure(&self, config: inertia::Config) -> inertia::Config {
-        // Web Crypto is unavailable on the HTTP tailnet IP used by the demo.
+        // Non-local HTTP origins do not provide the secure context Web Crypto needs.
         config.encrypt_history(laravel::config().app.url.starts_with("https://"))
     }
 }

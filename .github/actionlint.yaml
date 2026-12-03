@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # Official hosted label; actionlint 1.7.12 predates the image rollout.
+  labels:
+    - ubuntu-26.04

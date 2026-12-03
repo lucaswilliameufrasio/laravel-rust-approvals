@@ -1,0 +1,63 @@
+name: Gate performance
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Workload profile
+        type: choice
+        options: [smoke, baseline, ladder]
+        default: baseline
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-perf-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.12.1
+      - name: Benchmark against local SQLite
+        env:
+          PROFILE: ${{ inputs.profile || (github.event_name == 'schedule' && 'baseline') || 'smoke' }}
+        shell: bash
+        run: |
+          status=0
+          for backend in rust go; do
+            mise run perf -- --profile "$PROFILE" --backend "$backend" || status=1
+          done
+          exit "$status"
+      - name: Publish summary
+        if: always()
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for report in target/performance/*/summary.md; do
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+            printf '\n' >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gate-performance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            target/performance/*/summary.*
+            target/performance/*/*/k6.json
+            target/performance/*/*/resources.csv
+          if-no-files-found: warn
+          retention-days: 30

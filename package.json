@@ -7,7 +7,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "engines": {
-    "node": "^24.0.0 || ^26.0.0"
+    "node": "^26.0.0"
   },
   "dependencies": {
     "@inertiajs/svelte": "3.11.0",

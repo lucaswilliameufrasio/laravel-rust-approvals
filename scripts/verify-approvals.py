@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 from urllib.parse import unquote
 from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
+import argparse
 import json
 import os
 import re
@@ -23,9 +24,10 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "target"
 BINARY = TARGET / "debug/laravel-rust-approvals"
-SCRATCH = Path(tempfile.mkdtemp(prefix="approvals.", dir=TARGET))
-DB = SCRATCH / "database/gate.sqlite"
-ENV = {"PATH": os.environ["PATH"], "BCRYPT_ROUNDS": "4"}
+SCRATCH = None
+DB = None
+BACKEND = "rust"
+ENV = {"PATH": os.environ["PATH"], "BCRYPT_ROUNDS": "4", "GATE_MANUAL_RELAY": "true"}
 PASSWORD = "gate-demo-2026"
 
 
@@ -99,9 +101,10 @@ class Browser:
         return json.loads(match.group(1))["props"]
 
 
-def start_process(label, *args):
+def start_process(label, *args, manual_relay=True):
+    env = dict(ENV, GATE_MANUAL_RELAY=str(manual_relay).lower())
     with (SCRATCH / f"{label}.log").open("w") as log:
-        return subprocess.Popen([BINARY, *args], cwd=SCRATCH, env=ENV, stdout=log, stderr=log)
+        return subprocess.Popen([BINARY, *args], cwd=SCRATCH, env=env, stdout=log, stderr=log)
 
 
 def stop(process):
@@ -115,7 +118,8 @@ def stop(process):
 
 
 def verify():
-    shutil.copyfile(ROOT / ".env.example", SCRATCH / ".env")
+    examples = ROOT / "go" if BACKEND == "go" else ROOT
+    shutil.copyfile(examples / ".env.example", SCRATCH / ".env")
     (SCRATCH / "database").mkdir()
     (SCRATCH / "resources").symlink_to(ROOT / "resources", target_is_directory=True)
     (SCRATCH / "public").symlink_to(ROOT / "public", target_is_directory=True)
@@ -224,8 +228,7 @@ def verify():
         # No relay has run since the web transaction committed and the worker was stopped.
         assert scalar("SELECT signal_pending FROM approval_requests WHERE id = ?", (first_id,)) == 1
         assert status_workflow(first_id) == "waiting"
-        run("gate:reconcile")
-        worker = start_process("worker-2", "queue:work", "database", "--sleep=1")
+        worker = start_process("worker-2", "queue:work", "database", "--sleep=1", manual_relay=False)
         assert worker.pid != first_pid
         expect_eventually(
             f"Decisão concorrente única ({winner['outcome']}), retomada nos PIDs {first_pid} → {worker.pid}",
@@ -235,6 +238,8 @@ def verify():
         assert scalar("SELECT count(*) FROM simulated_deploys WHERE approval_id=?", (first_id,)) == (
             1 if winner["outcome"] == "approved" else 0
         )
+        stop(worker)
+        worker = start_process("worker-faults", "queue:work", "database", "--sleep=1")
 
         early = create(alice, payload())
         early_id = alice.page(early)["approval"]["id"]
@@ -287,13 +292,20 @@ def verify():
         assert alice.request("/logout", {})[0] in (302, 303)
         assert alice.request(path)[0] in (302, 303)
         assert scalar("SELECT count(*) FROM failed_jobs") == 0
-        assert "injected checkpoint failure" in (SCRATCH / "worker-2.log").read_text()
+        assert "injected checkpoint failure" in (SCRATCH / "worker-faults.log").read_text()
     finally:
         stop(worker)
         stop(server)
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=("rust", "go"), default="rust")
+    BACKEND = parser.parse_args().backend
+    SCRATCH = Path(tempfile.mkdtemp(prefix=f"approvals.{BACKEND}.", dir=TARGET))
+    DB = SCRATCH / "database" / ("gate-go.sqlite" if BACKEND == "go" else "gate.sqlite")
+    if BACKEND == "go":
+        BINARY = TARGET / "gate-go"
     try:
         verify()
     finally:

@@ -2,7 +2,8 @@
   import { Link } from '@inertiajs/svelte';
   import Shell from '../Shell.svelte';
 
-  let { status }: { status: number } = $props();
+  let { status, error }: { status?: number; error?: { status: number } } = $props();
+  const code = $derived(status ?? error?.status ?? 500);
   const messages: Record<number, string> = {
     403: 'Você não tem permissão para executar esta ação.',
     404: 'Não encontramos essa página ou solicitação.',
@@ -11,11 +12,11 @@
   };
 </script>
 
-<svelte:head><title>{status} | Gate</title></svelte:head>
+<svelte:head><title>{code} | Gate</title></svelte:head>
 <Shell>
   <section class="panel empty error-page">
-    <span class="identifier">{status}</span>
-    <h1>{messages[status] ?? 'Não foi possível concluir a operação.'}</h1>
+    <span class="identifier">{code}</span>
+    <h1>{messages[code] ?? 'Não foi possível concluir a operação.'}</h1>
     <Link class="button primary" href="/approvals">Voltar às solicitações</Link>
   </section>
 </Shell>

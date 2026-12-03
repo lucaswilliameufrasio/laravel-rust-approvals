@@ -1,0 +1,40 @@
+min_version = "2026.12.1"
+
+[tools]
+go = "1.27.4"
+node = "26.14.0"
+python = "3.14.10"
+rust = { version = "1.100.0", profile = "minimal", components = ["clippy", "rustfmt"] }
+"aqua:grafana/k6" = "2.4.0"
+
+[tasks.check]
+description = "Build and verify the frontend and Rust application"
+run = """
+set -eu
+npm ci
+npm run check
+npm run build
+cargo fmt --all -- --check
+cargo check --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --target-dir target
+cd go
+test -z "$(gofmt -l *.go)"
+go vet -mod=readonly ./...
+go test -mod=readonly ./...
+go build -mod=readonly -trimpath -o ../target/gate-go .
+"""
+
+[tasks.integration]
+description = "Run both SQLite process tests (requires mise run check first)"
+run = """
+set -eu
+bash scripts/verify-durability.sh
+python3 scripts/verify-approvals.py
+python3 scripts/verify-approvals.py --backend go
+"""
+
+[tasks.perf]
+description = "Build in release mode and benchmark isolated Gate instances"
+run = "python3 scripts/benchmark-gate.py"

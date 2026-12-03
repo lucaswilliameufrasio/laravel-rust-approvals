@@ -10,6 +10,12 @@ use crate::approvals::{self, ApprovalRequest};
 
 const WORKFLOW: &str = "gate.deployment.v1";
 
+#[derive(Clone, laravel::config::Section)]
+pub struct Relay {
+    #[env("GATE_MANUAL_RELAY", default = false)]
+    pub manual: bool,
+}
+
 #[derive(Queueable)]
 pub struct Deployment {
     approval_id: i64,
@@ -73,19 +79,25 @@ fn decision_token(id: i64) -> Token<()> {
 
 /// Deliver pending starts and decisions from the approval table.
 #[command("gate:reconcile")]
-async fn reconcile() -> laravel::Result<()> {
+pub async fn reconcile() -> laravel::Result<()> {
+    if !pending().exists().await? {
+        return Ok(());
+    }
     cache::lock("gate.approval.reconcile", 2.minutes())?
         .get(deliver_pending)
         .await?;
     Ok(())
 }
 
+fn pending() -> laravel::db::Builder {
+    db::table("approval_requests").filter(db::raw!("workflow_id IS NULL OR signal_pending = TRUE"))
+}
+
 async fn deliver_pending() -> laravel::Result<()> {
-    let pending = ApprovalRequest::query()
-        .filter(ApprovalRequest::workflow_id.is_null() | ApprovalRequest::signal_pending.eq(true))
-        .order_by(ApprovalRequest::id.asc())
+    let pending = pending()
+        .order_by(db::col("id").asc())
         .limit(50)
-        .get()
+        .get::<ApprovalRequest>()
         .await?;
     let mut first_error = None;
     for approval in pending {
@@ -153,6 +165,5 @@ async fn deliver(approval: ApprovalRequest) -> laravel::Result<()> {
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
-    schedule.command("gate:reconcile").every_second();
     schedule.command("workflow:recover").every_minute();
 }

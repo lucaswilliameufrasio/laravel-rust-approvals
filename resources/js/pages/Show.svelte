@@ -1,6 +1,5 @@
 <script lang="ts">
   import { Link, router, useForm } from '@inertiajs/svelte';
-  import { onMount } from 'svelte';
   import { dateTime, labels, statuses, type Approval, type ApprovalEvent } from '../approval';
   import FieldError from '../FieldError.svelte';
   import Shell from '../Shell.svelte';
@@ -25,14 +24,24 @@
           approval.status === 'pending' ? 'Aguardando decisão' : 'Sem deploy',
   );
 
-  onMount(() => {
+  $effect(() => {
+    const awaitingDecision = approval.status === 'pending';
+    const awaitingDeploy = approval.status === 'approved' && !deployed_at && workflow_status !== 'failed';
+    if (!awaitingDecision && !awaitingDeploy) {
+      return;
+    }
+
+    let refreshing = false;
     const refresh = window.setInterval(() => {
-      const unfinished = approval.status === 'pending' ||
-        (approval.status === 'approved' && !deployed_at && workflow_status !== 'failed');
-      if (unfinished && !form.processing && !document.hidden) {
-        router.reload({ only: ['approval', 'events', 'deployed_at', 'workflow_status', 'can_decide'] });
+      if (refreshing || form.processing || document.hidden) {
+        return;
       }
-    }, 4000);
+      refreshing = true;
+      router.reload({
+        only: ['approval', 'events', 'deployed_at', 'workflow_status', 'can_decide'],
+        onFinish: () => { refreshing = false; },
+      });
+    }, awaitingDeploy ? 500 : 4000);
     return () => window.clearInterval(refresh);
   });
 

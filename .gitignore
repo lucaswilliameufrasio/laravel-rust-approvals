@@ -5,5 +5,8 @@
 .env.*
 !.env.example
 /database/*.sqlite*
+/go/database/*.sqlite*
+/go/public
+/go/storage/
 /storage/
 /.playwright-mcp/

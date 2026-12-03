@@ -10,34 +10,20 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          node-version-file: .node-version
-          cache: npm
-      - name: Install SQLite and Rust tooling
+          version: 2026.12.1
+      - name: Install SQLite CLI
         run: |
           sudo apt-get update
           sudo apt-get install -y sqlite3
-          rustup show
-      - name: Frontend
-        run: |
-          npm ci
-          npm run check
-          npm run build
-      - name: Rust
-        run: |
-          cargo fmt --all -- --check
-          cargo check --locked
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
-          cargo build --locked
+      - name: Frontend, Rust and Go
+        run: mise run check
       - name: Smoke with SQLite on disk
-        run: |
-          bash scripts/verify-durability.sh
-          python3 scripts/verify-approvals.py
+        run: mise run integration
