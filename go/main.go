@@ -29,8 +29,28 @@ import (
 var views embed.FS
 
 func main() {
+	queueConnections := make(map[string]queue.Connection)
 	laravel.Run(laravel.Options{
-		Routes: laravel.Routes{Web: routes},
+		Configure: func(cfg *config.Config, env *config.Env) {
+			url := env.String("GATE_NATS_URL", "")
+			if url == "" {
+				return
+			}
+			database := cfg.Queue.Connections["database"]
+			if database.Driver == "database" {
+				queueConnections["database"] = queue.Connection{
+					Driver: &natsQueue{
+						database: database,
+						url:      url,
+						subject:  env.String("GATE_NATS_SUBJECT", "gate.queue.wake"),
+						wake:     make(chan struct{}, 1),
+					},
+					Queue: database.Queue,
+				}
+			}
+		},
+		QueueConnections: queueConnections,
+		Routes:           laravel.Routes{Web: routes},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 			m.Web.Append(auth.Session[User]{})
 			m.Web.Append(inertia.Middleware{
@@ -48,6 +68,7 @@ func main() {
 			{Name: "2026_12_03_000002_cache", Run: cache.CreateTables},
 			{Name: "2026_12_03_000003_queue", Run: queue.CreateTables},
 			{Name: "2026_12_03_000004_workflow", Run: workflow.CreateTables},
+			{Name: "2026_12_03_114341_index_gate_workflows_by_approval", Run: indexGateWorkflowsByApproval},
 		},
 		Seeders:   []laravel.Seeder{{Name: "demo", Run: seedDemo}},
 		Commands:  []laravel.Command{&reconcileCommand{}, &controlCommand{}},

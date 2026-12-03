@@ -57,4 +57,6 @@ Versões verificadas em 2 de dezembro de 2026: [Node.js 26.14.0](https://nodejs.
 
 ## Diagnóstico da retomada
 
-A reconciliação roda a cada 100 ms no próprio worker e usa um índice parcial para encontrar intenções pendentes. O SQLite roda em WAL nos dois backends. O worker nativo ainda consulta a fila a cada segundo quando está ocioso. Use a latência do POST de decisão para avaliar o caminho síncrono e o intervalo da confirmação ao deploy para avaliar a retomada com polling. Compare apenas campanhas com o mesmo perfil e versão de métricas.
+A reconciliação roda a cada 100 ms no próprio worker. Ela usa um índice parcial para encontrar as intenções pendentes e grava, em uma transação por lote, os vínculos e as confirmações de entrega. Não há espera para o lote encher. O SQLite roda em WAL nos dois backends.
+
+No perfil padrão, o worker consulta a fila a cada segundo quando está ocioso. A [opção NATS no Go](desenvolvimento-local.md#acordar-o-worker-go-com-nats-core) permite acordá-lo assim que um job fica disponível. Use a latência do POST de decisão para avaliar o caminho síncrono e o intervalo da confirmação ao deploy para avaliar a retomada. Compare campanhas com o mesmo perfil, versão de métricas e configuração do worker.

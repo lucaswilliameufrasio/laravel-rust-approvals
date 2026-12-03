@@ -289,6 +289,31 @@ def verify():
         expect_eventually("Rejeição com motivo concluiu sem deploy", lambda: status_workflow(rejected_id) == "completed")
         assert scalar("SELECT count(*) FROM simulated_deploys WHERE approval_id=?", (rejected_id,)) == 0
         assert alice.page(rejected)["events"][-1]["reason"] == "Sem evidência"
+
+        batch = [create(alice, payload()), create(alice, payload())]
+        ids = tuple(alice.page(path)["approval"]["id"] for path in batch)
+        query(f"""CREATE TRIGGER reject_relay_batch BEFORE UPDATE OF workflow_id ON approval_requests
+                  WHEN NEW.id={ids[1]} AND NEW.workflow_id IS NOT NULL
+                  BEGIN SELECT RAISE(ABORT, 'injected relay batch failure'); END""")
+        failed_batch = subprocess.run([BINARY, "gate:reconcile"], cwd=SCRATCH, env=ENV,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25)
+        assert failed_batch.returncode != 0
+        assert scalar("SELECT count(*) FROM approval_requests WHERE id IN (?,?) AND workflow_id IS NULL", ids) == 2
+        lookup = "SELECT count(*) FROM workflow_runs WHERE json_extract(input, '$.approval_id') IN (?,?)"
+        assert scalar(lookup, ids) == 2
+        query("DROP TRIGGER reject_relay_batch")
+        run("gate:reconcile")
+        expect_eventually("Lote recuperou os dois vínculos sem recriar execuções",
+                          lambda: all(status_workflow(id) == "waiting" for id in ids))
+        assert scalar(lookup, ids) == 2
+        for batch_path in batch:
+            assert bruno.request(batch_path + "/decision", decision())[0] in (302, 303)
+        run("gate:reconcile")
+        expect_eventually("Lote retomou as duas aprovações e gravou dois deploys",
+                          lambda: all(status_workflow(id) == "completed" for id in ids))
+        assert scalar("SELECT count(*) FROM simulated_deploys WHERE approval_id IN (?,?)", ids) == 2
+        assert scalar("SELECT count(*) FROM approval_requests WHERE id IN (?,?) AND signal_pending", ids) == 0
+
         assert alice.request("/logout", {})[0] in (302, 303)
         assert alice.request(path)[0] in (302, 303)
         assert scalar("SELECT count(*) FROM failed_jobs") == 0

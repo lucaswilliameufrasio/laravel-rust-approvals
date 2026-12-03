@@ -1,5 +1,5 @@
 use laravel::auth::{Auth, Authenticate, Authenticated};
-use laravel::db::{self, col};
+use laravel::db;
 use laravel::hash::Password;
 use laravel::http::middleware::Throttle;
 use laravel::inertia::{self, Inertia, Page, Props, props};
@@ -167,6 +167,14 @@ async fn visible(user: &User, id: i64) -> laravel::Result<ApprovalRequest> {
     Ok(approval)
 }
 
+#[derive(db::FromRow)]
+struct DetailFacts {
+    requester: String,
+    approver: String,
+    deployed_at: Option<i64>,
+    workflow_status: Option<String>,
+}
+
 async fn detail(user: &User, approval: ApprovalRequest, conflict: bool) -> laravel::Result<Page> {
     let id = approval.id;
     let events = ApprovalEvent::query()
@@ -174,21 +182,24 @@ async fn detail(user: &User, approval: ApprovalRequest, conflict: bool) -> larav
         .order_by(ApprovalEvent::id.asc())
         .get()
         .await?;
-    let requester = User::find_or_fail(approval.requester_id).await?.name;
-    let approver = User::find_or_fail(approval.approver_id).await?.name;
-    let deployed_at: Option<i64> = db::table("simulated_deploys")
-        .filter(col("approval_id").eq(id))
-        .value("deployed_at")
-        .await?;
-    let workflow_status: Option<String> = match &approval.workflow_id {
-        Some(id) => {
-            db::table("workflow_runs")
-                .filter(col("id").eq(id.as_str()))
-                .value("status")
-                .await?
-        }
-        None => None,
-    };
+    let DetailFacts {
+        requester,
+        approver,
+        deployed_at,
+        workflow_status,
+    } = db::query!(
+        "SELECT requester.name AS requester, approver.name AS approver,
+                deploy.deployed_at, run.status AS workflow_status
+         FROM approval_requests AS approval
+         JOIN users AS requester ON requester.id = approval.requester_id
+         JOIN users AS approver ON approver.id = approval.approver_id
+         LEFT JOIN simulated_deploys AS deploy ON deploy.approval_id = approval.id
+         LEFT JOIN workflow_runs AS run ON run.id = approval.workflow_id
+         WHERE approval.id = {id}"
+    )
+    .select_one_as()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
     let can_decide = approval.can_decide(user)
         && approval.status == "pending"
         && approval.deadline > laravel::now().timestamp().as_second();

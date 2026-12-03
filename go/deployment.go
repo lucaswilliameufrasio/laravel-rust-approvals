@@ -84,35 +84,61 @@ func reconcile(ctx context.Context) (failure error) {
 	if err != nil {
 		return err
 	}
+	type delivery struct {
+		id        int64
+		runID     string
+		delivered bool
+	}
+	changes := make([]delivery, 0, len(rows))
 	for _, row := range rows {
-		failure = errors.Join(failure, deliver(ctx, row))
+		runID, err := resolveRun(ctx, row)
+		if err != nil {
+			failure = errors.Join(failure, err)
+			continue
+		}
+		var delivered bool
+		if row.SignalPending {
+			delivered, err = deliverSignal(ctx, row.ID, runID)
+			failure = errors.Join(failure, err)
+		}
+		if row.WorkflowID == nil || delivered {
+			changes = append(changes, delivery{row.ID, runID, delivered})
+		}
+	}
+	if len(changes) > 0 {
+		saved := db.Transaction(ctx, func(ctx context.Context) error {
+			for _, change := range changes {
+				_, err := db.Exec(ctx, `UPDATE approval_requests SET workflow_id = ?,
+					signal_pending = signal_pending AND NOT ?
+					WHERE id = ? AND (workflow_id IS NULL OR workflow_id = ?)`,
+					change.runID, change.delivered, change.id, change.runID)
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		failure = errors.Join(failure, saved)
 	}
 	return failure
 }
 
-func deliver(ctx context.Context, row approval) error {
-	id := row.ID
-	runID, err := attach(ctx, row)
-	if err != nil || !row.SignalPending {
-		return err
-	}
+func deliverSignal(ctx context.Context, id int64, runID string) (bool, error) {
 	result, err := workflow.Resume(ctx, decisionToken(id), struct{}{})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if result == workflow.ResumeNotFound {
 		run, found, err := workflow.Find(ctx, workflow.RunID(runID))
 		if err != nil || !found || !run.Status.Ended() {
-			return err
+			return false, err
 		}
-	} else if result != workflow.ResumeDelivered {
-		return nil
+		return true, nil
 	}
-	_, err = db.Exec(ctx, `UPDATE approval_requests SET signal_pending = FALSE WHERE id = ?`, id)
-	return err
+	return result == workflow.ResumeDelivered, nil
 }
 
-func attach(ctx context.Context, row approval) (string, error) {
+func resolveRun(ctx context.Context, row approval) (string, error) {
 	if row.WorkflowID != nil {
 		return *row.WorkflowID, nil
 	}
@@ -124,9 +150,5 @@ func attach(ctx context.Context, row approval) (string, error) {
 			StartOnce(ctx, fmt.Sprintf("gate.deployment.%d", id), deployment{ApprovalID: id})
 		runID, err = string(started.ID), startErr
 	}
-	if err != nil {
-		return "", err
-	}
-	_, err = db.Exec(ctx, `UPDATE approval_requests SET workflow_id = ? WHERE id = ? AND workflow_id IS NULL`, runID, id)
 	return runID, err
 }

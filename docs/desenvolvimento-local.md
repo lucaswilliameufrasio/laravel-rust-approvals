@@ -42,6 +42,16 @@ Abra [Entrar](http://127.0.0.1:8001/login). Para processar as aprovações rode,
 
 O banco Go fica em `go/database/gate-go.sqlite`. As migrations, sessões, jobs e checkpoints do Laravel Go pertencem a essa instalação. Não aponte o binário Go para o arquivo SQLite da versão Rust.
 
+### Acordar o worker Go com NATS Core
+
+Opcionalmente, configure `GATE_NATS_URL` no servidor, scheduler e worker Go. Para uma demo local, inicie `nats-server -a 127.0.0.1 -p 4222` e use `GATE_NATS_URL=nats://127.0.0.1:4222` nos três processos. Use o mesmo `GATE_NATS_SUBJECT` em todos; o padrão é `gate.queue.wake`. Se o broker for compartilhado, use um subject por instância.
+
+```sh
+GATE_NATS_URL=nats://127.0.0.1:4222 ../target/gate-go queue:work database --sleep=0
+```
+
+Nesse modo, o driver espera o aviso do NATS ou consulta o SQLite após um segundo. `--sleep=0` evita acrescentar outra pausa à espera do driver. O NATS recebe um aviso vazio; o SQLite continua armazenando jobs, reservas, atrasos e retries. Se um aviso se perder ou o broker ficar fora do ar, o worker ainda encontra o job na próxima consulta. Sem `GATE_NATS_URL`, use a inicialização padrão com `--sleep=1`.
+
 ## Demonstração de reinício e retomada
 
 1. Suba HTTP, worker e scheduler conforme o [README](../README.md). O worker entrega as intenções persistidas no seu primeiro tick e depois a cada 100 ms. `gate:reconcile` permite rodar uma passagem manual. O scheduler roda `workflow:recover` a cada minuto, para recuperar execuções que ficaram sem job de avanço.
