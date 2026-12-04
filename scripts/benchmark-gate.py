@@ -22,6 +22,7 @@ from urllib.request import ProxyHandler, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "target"
+BACKEND = "rust" if (ROOT / "Cargo.toml").is_file() else "go"
 SCENARIO = ROOT / "scripts/performance/gate.js"
 # Rates are counts per five-second interval.
 PROFILES = {
@@ -270,8 +271,7 @@ def phase(backend, program, scenario, rate, seconds, folder, *, server_timing=Fa
     with tempfile.TemporaryDirectory(prefix="gate-bench-", dir=TARGET) as directory:
         scratch = Path(directory)
         (scratch / "database").mkdir()
-        examples = ROOT / "go" if backend == "go" else ROOT
-        shutil.copyfile(examples / ".env.example", scratch / ".env")
+        shutil.copyfile(ROOT / ".env.example", scratch / ".env")
         for asset in ("resources", "public"):
             (scratch / asset).symlink_to(ROOT / asset, target_is_directory=True)
         processes = {}
@@ -439,7 +439,7 @@ def main():
     mode.add_argument("--profile", choices=PROFILES)
     mode.add_argument("--read-http-rps", type=int, metavar="RATE",
                       help="offer this many read requests/s (two requests per iteration; even rate)")
-    parser.add_argument("--backend", choices=("rust", "go"), default="rust")
+    parser.add_argument("--backend", choices=(BACKEND,), default=BACKEND)
     parser.add_argument("--server-timing", action="store_true", help="record workflow milestones inside SQLite")
     parser.add_argument("--poll-ms", type=int, default=250, metavar="MS", help="client polling interval (20–1000 ms)")
     parser.add_argument("--duration", type=int, metavar="SECONDS", help="read-only load duration (5–180 seconds)")
@@ -469,7 +469,9 @@ def main():
     folder.mkdir(parents=True)
     report = {
         "schema_version": 3, "backend": backend, "profile": profile, "started_at": started_at.isoformat(),
-        "commit": run("git", "rev-parse", "HEAD"), "dirty": bool(run("git", "status", "--porcelain")),
+        "commit": subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd=ROOT,
+                                 capture_output=True, text=True, check=False).stdout.strip() or None,
+        "dirty": bool(run("git", "status", "--porcelain")),
         "platform": f"{platform.system()} {platform.machine()}", "cpu_count": len(os.sched_getaffinity(0)),
         "backend_toolchain": run("go", "version") if backend == "go" else run("rustc", "--version"),
         "node": run("node", "--version"),
@@ -484,7 +486,7 @@ def main():
             program = TARGET / "release/gate-go"
             program.parent.mkdir(exist_ok=True)
             subprocess.run(["go", "build", "-mod=readonly", "-trimpath", "-o", program, "."],
-                           cwd=ROOT / "go", check=True, timeout=600)
+                           cwd=ROOT, check=True, timeout=600)
         else:
             program = TARGET / "release/laravel-rust-approvals"
             subprocess.run(["cargo", "build", "--release", "--locked", "--target-dir", "target"],

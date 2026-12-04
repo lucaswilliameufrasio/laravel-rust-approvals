@@ -31,9 +31,7 @@ impl inertia::Middleware for InertiaRequests {
 pub fn routes(router: &mut Router) {
     router.get("/", async || "Gate — deployment approvals");
     router.get("/login", login_page);
-    router
-        .post("/login", login)
-        .middleware(Throttle::per_minute(12));
+    router.post("/login", login).middleware(Throttle::per_minute(12));
     router.middleware(Authenticate).group(|router| {
         router.post("/logout", logout);
         router.get("/approvals", index);
@@ -49,11 +47,7 @@ async fn login_page(auth: Auth<User>) -> laravel::Result<Response> {
     if auth.check().await? {
         return Ok(Redirect::to("/approvals").into_response());
     }
-    Ok(inertia::render(
-        "Login",
-        props! { demo => laravel::config().app.env.is_local() },
-    )
-    .into_response())
+    Ok(inertia::render("Login", props! { demo => laravel::config().app.env.is_local() }).into_response())
 }
 
 #[laravel::input]
@@ -88,9 +82,8 @@ async fn index(user: Authenticated<User>, Query(filters): Query<Filters>) -> lar
     let status = filters
         .status
         .filter(|status| approvals::STATUSES.contains(&status.as_str()));
-    let mut query = ApprovalRequest::query().filter(
-        ApprovalRequest::requester_id.eq(user.id) | ApprovalRequest::approver_id.eq(user.id),
-    );
+    let mut query = ApprovalRequest::query()
+        .filter(ApprovalRequest::requester_id.eq(user.id) | ApprovalRequest::approver_id.eq(user.id));
     if let Some(status) = &status {
         query = query.filter(ApprovalRequest::status.eq(status.as_str()));
     }
@@ -98,11 +91,7 @@ async fn index(user: Authenticated<User>, Query(filters): Query<Filters>) -> lar
         query = query.filter(ApprovalRequest::id.lt(before));
     }
 
-    let mut approvals = query
-        .order_by(ApprovalRequest::id.desc())
-        .limit(21)
-        .get()
-        .await?;
+    let mut approvals = query.order_by(ApprovalRequest::id.desc()).limit(21).get().await?;
     let mut next = None;
     if approvals.len() > 20 {
         approvals.truncate(20);
@@ -127,10 +116,7 @@ async fn new_approval(user: Authenticated<User>) -> laravel::Result<Page> {
     ))
 }
 
-async fn create(
-    user: Authenticated<User>,
-    Valid(input): Valid<Submission>,
-) -> laravel::Result<Redirect> {
+async fn create(user: Authenticated<User>, Valid(input): Valid<Submission>) -> laravel::Result<Redirect> {
     if !approvals::SERVICES.contains(&input.service.as_str()) {
         invalid!(service => "Escolha um serviço do catálogo.");
     }
@@ -224,11 +210,7 @@ async fn decide(
     let input = input.validate::<Decision>().await?;
     match input.outcome.as_str() {
         "approved" => {}
-        "rejected"
-            if input
-                .reason
-                .as_deref()
-                .is_some_and(|reason| !reason.trim().is_empty()) => {}
+        "rejected" if input.reason.as_deref().is_some_and(|reason| !reason.trim().is_empty()) => {}
         "rejected" => invalid!(reason => "Informe por que a solicitação foi rejeitada."),
         _ => invalid!(outcome => "Escolha aprovar ou rejeitar."),
     }

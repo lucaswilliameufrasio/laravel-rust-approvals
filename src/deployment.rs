@@ -38,9 +38,7 @@ impl Deployment {
             .await?;
 
         if remaining > 0 {
-            run.wait_for(decision_token(id))
-                .timeout(remaining.seconds())
-                .await?;
+            run.wait_for(decision_token(id)).timeout(remaining.seconds()).await?;
         }
 
         let outcome = run
@@ -174,12 +172,12 @@ async fn resolve_run(approval: &ApprovalRequest) -> laravel::Result<String> {
 async fn deliver_signal(id: i64, run_id: &str) -> laravel::Result<bool> {
     match workflow::resume(decision_token(id), ()).await? {
         Resumed::Delivered => Ok(true),
-        Resumed::NotFound => Ok(db::query!(
-            "SELECT finished_at IS NOT NULL FROM workflow_runs WHERE id = {run_id}"
-        )
-        .scalar::<bool>()
-        .await?
-        .unwrap_or(false)),
+        Resumed::NotFound => Ok(
+            db::query!("SELECT finished_at IS NOT NULL FROM workflow_runs WHERE id = {run_id}")
+                .scalar::<bool>()
+                .await?
+                .unwrap_or(false),
+        ),
         _ => Ok(false),
     }
 }

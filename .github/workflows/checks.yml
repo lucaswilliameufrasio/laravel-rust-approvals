@@ -23,7 +23,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y sqlite3
-      - name: Frontend, Rust and Go
+      - name: Frontend and Rust
         run: mise run check
       - name: Smoke with SQLite on disk
         run: mise run integration

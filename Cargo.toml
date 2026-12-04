@@ -3,10 +3,19 @@ name = "laravel-rust-approvals"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-description = "A deployment approval workflow example for Laravel Rust"
-license = "MIT"
 publish = false
+
+# Keep `app` as the library name when renaming the package.
+[lib]
+name = "app"
 
 [dependencies]
 laravel-rust = { version = "=0.1.4", features = ["database-sqlite"] }
 serde = { version = "1", features = ["derive"] }
+
+# Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

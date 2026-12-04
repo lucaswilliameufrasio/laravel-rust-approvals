@@ -1,12 +1,21 @@
-/target/
-/node_modules/
-/public/build/
+# Rust
+/target
+
+# Node and Vite
+/node_modules
+/.vite
+
+# Vite build output and dev server hot file
+/public/build
+/public/hot
+
+# Vite SSR bundle
+/bootstrap/ssr
+
+# Local environment
 .env
 .env.*
 !.env.example
 /database/*.sqlite*
-/go/database/*.sqlite*
-/go/public
-/go/storage/
-/storage/
-/.playwright-mcp/
+/storage/framework/
+/.cargo/config.local.toml

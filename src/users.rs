@@ -22,9 +22,7 @@ pub struct User {
 #[seeder]
 pub async fn demo() -> laravel::Result<()> {
     if !laravel::config().app.env.is_local() {
-        return Err(laravel::Error::msg(
-            "the demo seeder requires APP_ENV=local",
-        ));
+        return Err(laravel::Error::msg("the demo seeder requires APP_ENV=local"));
     }
 
     let password = hash::make(&Password::from("gate-demo-2026")).await?;

@@ -26,7 +26,7 @@ TARGET = ROOT / "target"
 BINARY = TARGET / "debug/laravel-rust-approvals"
 SCRATCH = None
 DB = None
-BACKEND = "rust"
+BACKEND = "rust" if (ROOT / "Cargo.toml").is_file() else "go"
 ENV = {"PATH": os.environ["PATH"], "BCRYPT_ROUNDS": "4", "GATE_MANUAL_RELAY": "true"}
 PASSWORD = "gate-demo-2026"
 
@@ -118,8 +118,7 @@ def stop(process):
 
 
 def verify():
-    examples = ROOT / "go" if BACKEND == "go" else ROOT
-    shutil.copyfile(examples / ".env.example", SCRATCH / ".env")
+    shutil.copyfile(ROOT / ".env.example", SCRATCH / ".env")
     (SCRATCH / "database").mkdir()
     (SCRATCH / "resources").symlink_to(ROOT / "resources", target_is_directory=True)
     (SCRATCH / "public").symlink_to(ROOT / "public", target_is_directory=True)
@@ -325,7 +324,7 @@ def verify():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", choices=("rust", "go"), default="rust")
+    parser.add_argument("--backend", choices=(BACKEND,), default=BACKEND)
     BACKEND = parser.parse_args().backend
     SCRATCH = Path(tempfile.mkdtemp(prefix=f"approvals.{BACKEND}.", dir=TARGET))
     DB = SCRATCH / "database" / ("gate-go.sqlite" if BACKEND == "go" else "gate.sqlite")

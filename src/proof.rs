@@ -15,20 +15,17 @@ impl Approval {
         let id = self.id;
         let remaining = run
             .step("read deadline", async {
-                let remaining = db::query!(
-                    "SELECT max(0, deadline - unixepoch()) FROM proof_approvals WHERE id = {id}"
-                )
-                .scalar::<i64>()
-                .await?
-                .ok_or_else(|| laravel::Error::msg(format!("approval {id} does not exist")))?;
+                let remaining =
+                    db::query!("SELECT max(0, deadline - unixepoch()) FROM proof_approvals WHERE id = {id}")
+                        .scalar::<i64>()
+                        .await?
+                        .ok_or_else(|| laravel::Error::msg(format!("approval {id} does not exist")))?;
                 Ok(remaining)
             })
             .await?;
 
         // The signal only wakes the run. The database decides the outcome.
-        run.wait_for(decision_token(id))
-            .timeout(remaining.seconds())
-            .await?;
+        run.wait_for(decision_token(id)).timeout(remaining.seconds()).await?;
 
         let status = run
             .step("resolve decision", async {
@@ -57,9 +54,7 @@ impl Approval {
             }
             "expired" => {}
             _ => {
-                return Err(laravel::Error::msg(format!(
-                    "approval {id} is still pending"
-                )));
+                return Err(laravel::Error::msg(format!("approval {id} is still pending")));
             }
         }
 
@@ -137,9 +132,7 @@ async fn approve(
     .await?;
 
     if approval_status(id).await? != "approved" {
-        return Err(laravel::Error::msg(format!(
-            "approval {id} is past its deadline"
-        )));
+        return Err(laravel::Error::msg(format!("approval {id} is past its deadline")));
     }
 
     if persist_only {
