@@ -19,3 +19,4 @@
 /database/*.sqlite*
 /storage/framework/
 /.cargo/config.local.toml
+/.playwright-mcp/
