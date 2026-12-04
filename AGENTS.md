@@ -33,6 +33,7 @@ Gate is a Laravel for Rust application with an Inertia + Svelte + TypeScript fro
 Load the relevant skill under `.agents/skills/` when working on these areas:
 
 - `writing-laravel-rust-apps` — Locating version-matched framework docs, application structure, resource handlers, action functions, and Rust style.
+- `upgrading-laravel-rust` — Updating the framework and applying its version-specific upgrade guide.
 - `database-and-models` — Models, typed queries, relationships, forward-only migrations, schema builder, and factories.
 - `validation-and-input` — Typed request bodies (`Valid<T>`), query structs (`Query<T>`), authorization hooks, and custom rules.
 - `auth-and-authorization` — Session/request authentication, auth pages, `#[policy]` structs, and permission checks.

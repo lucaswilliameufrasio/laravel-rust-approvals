@@ -6,6 +6,8 @@ use laravel::time::ToSpan;
 
 use crate::{deployment, users, web};
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_services(|app| {
@@ -39,5 +41,5 @@ pub fn configure() -> ApplicationBuilder {
                 .when(|host| host.is_worker())
                 .immediately();
         })
-        .with_migrations(laravel::db::migrations!("database/migrations"))
+        .with_migrations(migrations())
 }

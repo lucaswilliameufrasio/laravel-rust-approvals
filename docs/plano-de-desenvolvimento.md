@@ -85,7 +85,7 @@ O setup original de Node 24 foi substituído pelo [`mise.toml`](../mise.toml) co
 
 ### Versão Laravel Go e paridade
 
-O [repositório da versão Go](https://github.com/lucaswilliameufrasio/laravel-go-approvals) usa Laravel Go `v0.1.1`. As rotas, sessão, CSRF, validação, Inertia, fila, scheduler e workflow são do framework Go. As duas versões usam a mesma interface Svelte em checkouts independentes. Tabelas de cache, fila e workflow são criadas pelas migrations nativas de cada framework.
+Na validação original de paridade, a [versão Go](https://github.com/lucaswilliameufrasio/laravel-go-approvals) usava Laravel Go `v0.1.1`. As rotas, sessão, CSRF, validação, Inertia, fila, scheduler e workflow são do framework Go. As duas versões usam a mesma interface Svelte em checkouts independentes. Tabelas de cache, fila e workflow são criadas pelas migrations nativas de cada framework.
 
 | Contrato | Prova comum em Rust e Go |
 | --- | --- |

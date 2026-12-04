@@ -10,7 +10,7 @@ publish = false
 name = "app"
 
 [dependencies]
-laravel-rust = { version = "=0.1.4", features = ["database-sqlite"] }
+laravel-rust = { version = "=0.2.0", features = ["database-sqlite"] }
 serde = { version = "1", features = ["derive"] }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
