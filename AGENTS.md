@@ -5,9 +5,11 @@ Gate is a Laravel for Rust application with an Inertia + Svelte + TypeScript fro
 ## Project Layout
 
 - `src/app.rs` — Application configuration (`Application::configure()`), migrations, auth, routing, and middleware.
-- `src/web.rs` — HTTP routes, handlers, and Inertia middleware.
-- `src/approvals.rs`, `src/users.rs` — Models and durable approval decisions.
-- `src/deployment.rs`, `src/proof.rs` — Workflows, reconciliation, and CLI commands.
+- `src/web.rs` — Route composition and the shared Inertia middleware.
+- `src/identity/` — `User`, login/logout handlers, and the demo seeder.
+- `src/approvals/` — Approval model, inputs, durable decisions, and HTTP handlers.
+- `src/deployments/` — Deployment workflow, durable relay/reconciliation, and command.
+- `src/proof/` — Proof workflow, commands, and control job.
 - `database/migrations/` — SQLite migrations.
 - `resources/js/pages/` — Svelte pages.
 - `scripts/` — Real-process integration and performance verification.

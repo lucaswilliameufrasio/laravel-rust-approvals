@@ -1,8 +1,8 @@
 mod app;
-mod approvals;
-mod deployment;
-mod proof;
-mod users;
-mod web;
+pub mod approvals;
+pub mod deployments;
+pub mod identity;
+pub mod proof;
+pub mod web;
 
 pub use app::configure;
