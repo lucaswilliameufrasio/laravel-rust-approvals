@@ -4,7 +4,7 @@ use laravel::model;
 use laravel::prelude::Application;
 use laravel::time::ToSpan;
 
-use crate::{deployment, users, web};
+use crate::{deployments, identity, web};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -20,7 +20,7 @@ pub fn configure() -> ApplicationBuilder {
             routing.web(web::routes).health("/up");
         })
         .with_auth(|auth, _| {
-            auth.session::<model::Users<users::User>>();
+            auth.session::<model::Users<identity::User>>();
             auth.discover(env!("CARGO_CRATE_NAME"));
         })
         .with_middleware(|middleware, _| {
@@ -32,11 +32,11 @@ pub fn configure() -> ApplicationBuilder {
             seeders.discover(env!("CARGO_CRATE_NAME"));
         })
         .with_ticks(|ticks, config| {
-            if config.section::<deployment::Relay>().manual {
+            if config.section::<deployments::Relay>().manual {
                 return;
             }
             ticks
-                .every(100.milliseconds(), deployment::reconcile)
+                .every(100.milliseconds(), deployments::reconcile)
                 .name("reconcile-approvals")
                 .when(|host| host.is_worker())
                 .immediately();
