@@ -18,5 +18,7 @@
 !.env.example
 /database/*.sqlite*
 /storage/framework/
+/storage/app/
+/storage/logs/
 /.cargo/config.local.toml
 /.playwright-mcp/
